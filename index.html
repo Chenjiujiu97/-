@@ -1,0 +1,1291 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>STM32 MQTT Dashboard</title>
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <style>
+        /* ===== 基础重置与变量 ===== */
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        :root {
+            --bg-primary: #0a0e17;
+            --bg-secondary: #0f1623;
+            --bg-card: #131b2c;
+            --bg-panel: rgba(16, 24, 40, 0.7);
+            --accent-cyan: #00f0ff;
+            --accent-cyan-dim: rgba(0, 240, 255, 0.15);
+            --accent-green: #00e676;
+            --accent-green-dim: rgba(0, 230, 118, 0.15);
+            --accent-orange: #ff9100;
+            --accent-orange-dim: rgba(255, 145, 0, 0.15);
+            --accent-red: #ff3d71;
+            --accent-red-dim: rgba(255, 61, 113, 0.15);
+            --text-primary: #e2e8f0;
+            --text-secondary: #64748b;
+            --border-glow: rgba(0, 240, 255, 0.3);
+            --font-mono: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+            --font-ui: 'Inter', 'SF Pro Display', -apple-system, sans-serif;
+        }
+
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
+
+        body {
+            font-family: var(--font-ui);
+            background: var(--bg-primary);
+            min-height: 100vh;
+            color: var(--text-primary);
+            padding: 20px;
+            position: relative;
+            overflow-x: hidden;
+        }
+
+        /* 科技风网格背景 */
+        body::before {
+            content: '';
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-image:
+                linear-gradient(rgba(0, 240, 255, 0.03) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(0, 240, 255, 0.03) 1px, transparent 1px);
+            background-size: 50px 50px;
+            pointer-events: none;
+            z-index: 0;
+        }
+
+        /* 扫描线效果 */
+        body::after {
+            content: '';
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: repeating-linear-gradient(
+                0deg,
+                transparent,
+                transparent 2px,
+                rgba(0, 240, 255, 0.015) 2px,
+                rgba(0, 240, 255, 0.015) 4px
+            );
+            pointer-events: none;
+            z-index: 1;
+            animation: scanline 8s linear infinite;
+        }
+
+        @keyframes scanline {
+            0% { transform: translateY(0); }
+            100% { transform: translateY(100vh); }
+        }
+
+        .container {
+            max-width: 1100px;
+            margin: 0 auto;
+            position: relative;
+            z-index: 2;
+        }
+
+        /* ===== 头部标题 ===== */
+        h1 {
+            text-align: center;
+            margin-bottom: 40px;
+            font-size: 2.2em;
+            font-weight: 700;
+            letter-spacing: 4px;
+            text-transform: uppercase;
+            background: linear-gradient(180deg, var(--accent-cyan), #0088cc);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            position: relative;
+            display: inline-block;
+            width: 100%;
+            text-shadow: none;
+        }
+
+        h1::after {
+            content: '';
+            position: absolute;
+            bottom: -10px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 120px;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, var(--accent-cyan), transparent);
+        }
+
+        /* ===== 面板组件 ===== */
+        .panel {
+            background: var(--bg-panel);
+            border: 1px solid rgba(0, 240, 255, 0.1);
+            border-radius: 4px;
+            padding: 24px;
+            margin-bottom: 24px;
+            position: relative;
+            overflow: hidden;
+            backdrop-filter: blur(20px);
+            transition: border-color 0.3s ease;
+        }
+
+        .panel::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 4px;
+            height: 100%;
+            background: linear-gradient(180deg, var(--accent-cyan), transparent);
+        }
+
+        .panel:hover {
+            border-color: rgba(0, 240, 255, 0.25);
+        }
+
+        /* 角落装饰 */
+        .panel::after {
+            content: '';
+            position: absolute;
+            top: 0;
+            right: 0;
+            width: 20px;
+            height: 20px;
+            border-top: 2px solid var(--accent-cyan);
+            border-right: 2px solid var(--accent-cyan);
+            opacity: 0.5;
+        }
+
+        .panel h2 {
+            color: var(--accent-cyan);
+            margin-bottom: 20px;
+            font-size: 1.1em;
+            font-weight: 600;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .panel h2::before {
+            content: '▸';
+            color: var(--accent-cyan);
+            font-size: 1.2em;
+        }
+
+        /* ===== 输入控件 ===== */
+        .config-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+
+        .input-group {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .input-group label {
+            margin-bottom: 8px;
+            color: var(--text-secondary);
+            font-size: 0.85em;
+            font-weight: 500;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .input-group input,
+        .input-group select {
+            padding: 12px 14px;
+            border-radius: 3px;
+            border: 1px solid rgba(0, 240, 255, 0.15);
+            background: rgba(0, 0, 0, 0.4);
+            color: var(--text-primary);
+            font-size: 0.95em;
+            font-family: var(--font-mono);
+            transition: all 0.3s ease;
+        }
+
+        .input-group input:focus,
+        .input-group select:focus {
+            outline: none;
+            border-color: var(--accent-cyan);
+            box-shadow: 0 0 15px rgba(0, 240, 255, 0.2), inset 0 0 10px rgba(0, 240, 255, 0.05);
+        }
+
+        /* ===== 按钮 ===== */
+        .btn {
+            padding: 12px 28px;
+            border: 1px solid;
+            border-radius: 3px;
+            font-size: 0.9em;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            font-weight: 600;
+            letter-spacing: 0.5px;
+            text-transform: uppercase;
+            position: relative;
+            overflow: hidden;
+            font-family: var(--font-ui);
+        }
+
+        .btn::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: -100%;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(90deg, transparent, rgba(255,255,255,0.2), transparent);
+            transition: left 0.5s ease;
+        }
+
+        .btn:hover::before {
+            left: 100%;
+        }
+
+        .btn-primary {
+            background: rgba(0, 240, 255, 0.1);
+            border-color: var(--accent-cyan);
+            color: var(--accent-cyan);
+        }
+
+        .btn-primary:hover {
+            background: rgba(0, 240, 255, 0.2);
+            box-shadow: 0 0 25px rgba(0, 240, 255, 0.3), inset 0 0 15px rgba(0, 240, 255, 0.1);
+            transform: translateY(-1px);
+        }
+
+        .btn-danger {
+            background: rgba(255, 61, 113, 0.1);
+            border-color: var(--accent-red);
+            color: var(--accent-red);
+        }
+
+        .btn-danger:hover {
+            background: rgba(255, 61, 113, 0.2);
+            box-shadow: 0 0 25px rgba(255, 61, 113, 0.3);
+            transform: translateY(-1px);
+        }
+
+        .btn-group {
+            display: flex;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        /* ===== 状态栏 ===== */
+        .status-bar {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 12px 18px;
+            background: rgba(0, 0, 0, 0.4);
+            border-radius: 3px;
+            margin-top: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            font-family: var(--font-mono);
+            font-size: 0.9em;
+        }
+
+        .status-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: var(--accent-red);
+            position: relative;
+        }
+
+        .status-dot::after {
+            content: '';
+            position: absolute;
+            top: -4px;
+            left: -4px;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            border: 1px solid var(--accent-red);
+            animation: ringPulse 2s infinite;
+            opacity: 0;
+        }
+
+        @keyframes ringPulse {
+            0% { transform: scale(0.5); opacity: 1; }
+            100% { transform: scale(1.5); opacity: 0; }
+        }
+
+        .status-dot.connected {
+            background: var(--accent-green);
+        }
+
+        .status-dot.connected::after {
+            border-color: var(--accent-green);
+        }
+
+        /* ===== 数据卡片 ===== */
+        .data-cards {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+            gap: 20px;
+            margin-bottom: 24px;
+        }
+
+        .data-card {
+            background: var(--bg-card);
+            border: 1px solid rgba(0, 240, 255, 0.15);
+            border-radius: 4px;
+            padding: 28px 20px;
+            text-align: center;
+            position: relative;
+            overflow: hidden;
+            transition: all 0.4s ease;
+        }
+
+        .data-card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, var(--accent-cyan), transparent);
+            opacity: 0.5;
+        }
+
+        .data-card::after {
+            content: '';
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            height: 1px;
+            background: linear-gradient(90deg, transparent, rgba(0, 240, 255, 0.2), transparent);
+        }
+
+        .data-card:hover {
+            transform: translateY(-4px);
+            border-color: rgba(0, 240, 255, 0.3);
+            box-shadow: 0 10px 40px rgba(0, 240, 255, 0.1);
+        }
+
+        .data-card .icon {
+            font-size: 2.2em;
+            margin-bottom: 12px;
+            opacity: 0.8;
+            filter: drop-shadow(0 0 8px rgba(0, 240, 255, 0.3));
+        }
+
+        .data-card .value {
+            font-size: 2.8em;
+            font-weight: 700;
+            color: var(--accent-cyan);
+            text-shadow: 0 0 20px rgba(0, 240, 255, 0.4);
+            font-family: var(--font-mono);
+            letter-spacing: 1px;
+        }
+
+        .data-card .unit {
+            font-size: 1em;
+            color: var(--text-secondary);
+            margin-left: 4px;
+            font-weight: 400;
+        }
+
+        .data-card .label {
+            color: var(--text-secondary);
+            margin-top: 8px;
+            font-size: 0.85em;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        /* 报警卡片 */
+        .alarm-card {
+            background: var(--bg-card);
+            border-color: rgba(255, 61, 113, 0.2);
+        }
+
+        .alarm-card::before {
+            background: linear-gradient(90deg, transparent, var(--accent-red), transparent);
+        }
+
+        .alarm-card.active {
+            animation: alarmGlow 1s infinite;
+        }
+
+        @keyframes alarmGlow {
+            0%, 100% {
+                border-color: rgba(255, 61, 113, 0.3);
+                box-shadow: 0 0 15px rgba(255, 61, 113, 0.1);
+            }
+            50% {
+                border-color: rgba(255, 61, 113, 0.6);
+                box-shadow: 0 0 30px rgba(255, 61, 113, 0.25);
+            }
+        }
+
+        .alarm-card .value {
+            color: var(--accent-red);
+            text-shadow: 0 0 20px rgba(255, 61, 113, 0.5);
+        }
+
+        .alarm-card .icon {
+            filter: drop-shadow(0 0 8px rgba(255, 61, 113, 0.4));
+        }
+
+        /* ===== 控制面板 ===== */
+        .control-panel {
+            border-color: rgba(255, 145, 0, 0.15);
+        }
+
+        .control-panel::before {
+            background: linear-gradient(180deg, var(--accent-orange), transparent);
+        }
+
+        .control-panel h2 {
+            color: var(--accent-orange);
+        }
+
+        .control-panel h2::before {
+            color: var(--accent-orange);
+        }
+
+        .control-buttons {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 16px;
+            margin-bottom: 24px;
+        }
+
+        .control-btn {
+            flex: 1;
+            min-width: 130px;
+            padding: 22px 16px;
+            border: 1px solid;
+            border-radius: 4px;
+            font-size: 1em;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 10px;
+            font-family: var(--font-ui);
+            font-weight: 500;
+            position: relative;
+            overflow: hidden;
+            background: transparent;
+        }
+
+        .control-btn:hover:not(:disabled) {
+            transform: translateY(-3px);
+        }
+
+        .control-btn:disabled {
+            opacity: 0.3;
+            cursor: not-allowed;
+            filter: grayscale(0.8);
+        }
+
+        .control-btn .icon {
+            font-size: 1.8em;
+            filter: drop-shadow(0 0 6px currentColor);
+        }
+
+        .btn-fan-on {
+            border-color: var(--accent-green);
+            color: var(--accent-green);
+            background: var(--accent-green-dim);
+        }
+
+        .btn-fan-on:hover:not(:disabled) {
+            background: rgba(0, 230, 118, 0.25);
+            box-shadow: 0 5px 25px rgba(0, 230, 118, 0.3);
+        }
+
+        .btn-fan-off {
+            border-color: var(--accent-red);
+            color: var(--accent-red);
+            background: var(--accent-red-dim);
+        }
+
+        .btn-fan-off:hover:not(:disabled) {
+            background: rgba(255, 61, 113, 0.25);
+            box-shadow: 0 5px 25px rgba(255, 61, 113, 0.3);
+        }
+
+        .btn-mode-auto {
+            border-color: var(--accent-cyan);
+            color: var(--accent-cyan);
+            background: var(--accent-cyan-dim);
+        }
+
+        .btn-mode-auto:hover:not(:disabled) {
+            background: rgba(0, 240, 255, 0.25);
+            box-shadow: 0 5px 25px rgba(0, 240, 255, 0.3);
+        }
+
+        .btn-mode-manual {
+            border-color: var(--accent-orange);
+            color: var(--accent-orange);
+            background: var(--accent-orange-dim);
+        }
+
+        .btn-mode-manual:hover:not(:disabled) {
+            background: rgba(255, 145, 0, 0.25);
+            box-shadow: 0 5px 25px rgba(255, 145, 0, 0.3);
+        }
+
+        /* 滑块 */
+        .speed-slider {
+            width: 100%;
+            margin-top: 20px;
+            padding: 20px;
+            background: rgba(0, 0, 0, 0.3);
+            border-radius: 4px;
+            border: 1px solid rgba(255, 145, 0, 0.1);
+        }
+
+        .speed-slider label {
+            display: block;
+            margin-bottom: 12px;
+            color: var(--text-secondary);
+            font-size: 0.9em;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .speed-slider input[type="range"] {
+            width: 100%;
+            height: 6px;
+            border-radius: 3px;
+            background: rgba(255, 255, 255, 0.08);
+            outline: none;
+            -webkit-appearance: none;
+            position: relative;
+        }
+
+        .speed-slider input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 22px;
+            height: 22px;
+            border-radius: 50%;
+            background: var(--accent-orange);
+            cursor: pointer;
+            box-shadow: 0 0 15px rgba(255, 145, 0, 0.6);
+            border: 2px solid #fff;
+            transition: transform 0.2s ease;
+        }
+
+        .speed-slider input[type="range"]::-webkit-slider-thumb:hover {
+            transform: scale(1.2);
+        }
+
+        .speed-value {
+            text-align: center;
+            font-size: 1.8em;
+            color: var(--accent-orange);
+            margin-top: 12px;
+            font-family: var(--font-mono);
+            font-weight: 700;
+            text-shadow: 0 0 15px rgba(255, 145, 0, 0.4);
+        }
+
+        /* ===== 日志面板 ===== */
+        .log-container {
+            max-height: 280px;
+            overflow-y: auto;
+            background: rgba(0, 0, 0, 0.5);
+            border-radius: 4px;
+            padding: 16px;
+            font-family: var(--font-mono);
+            font-size: 0.85em;
+            border: 1px solid rgba(255, 255, 255, 0.05);
+        }
+
+        .log-entry {
+            padding: 6px 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            display: flex;
+            gap: 12px;
+            line-height: 1.5;
+        }
+
+        .log-entry:last-child {
+            border-bottom: none;
+        }
+
+        .log-time {
+            color: #475569;
+            white-space: nowrap;
+            min-width: 80px;
+        }
+
+        .log-topic {
+            color: var(--accent-orange);
+            white-space: nowrap;
+            min-width: 140px;
+        }
+
+        .log-payload {
+            color: var(--accent-green);
+            word-break: break-all;
+        }
+
+        .log-error {
+            color: var(--accent-red);
+        }
+
+        .log-info {
+            color: var(--accent-cyan);
+        }
+
+        /* ===== 订阅标签 ===== */
+        .subscription-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-top: 14px;
+        }
+
+        .subscription-tag {
+            background: rgba(0, 240, 255, 0.08);
+            border: 1px solid rgba(0, 240, 255, 0.2);
+            padding: 6px 16px;
+            border-radius: 20px;
+            font-size: 0.85em;
+            font-family: var(--font-mono);
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            color: var(--accent-cyan);
+            transition: all 0.3s ease;
+        }
+
+        .subscription-tag:hover {
+            background: rgba(0, 240, 255, 0.15);
+            border-color: rgba(0, 240, 255, 0.4);
+        }
+
+        .subscription-tag .remove {
+            cursor: pointer;
+            color: var(--text-secondary);
+            font-size: 1.1em;
+            transition: color 0.2s ease;
+        }
+
+        .subscription-tag .remove:hover {
+            color: var(--accent-red);
+        }
+
+        /* ===== 滚动条 ===== */
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        ::-webkit-scrollbar-track {
+            background: rgba(0, 0, 0, 0.3);
+            border-radius: 3px;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: rgba(0, 240, 255, 0.3);
+            border-radius: 3px;
+        }
+
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(0, 240, 255, 0.5);
+        }
+
+        /* ===== 响应式 ===== */
+        @media (max-width: 600px) {
+            body {
+                padding: 12px;
+            }
+
+            h1 {
+                font-size: 1.6em;
+            }
+
+            .data-card .value {
+                font-size: 2.2em;
+            }
+
+            .config-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .control-buttons {
+                gap: 10px;
+            }
+
+            .control-btn {
+                min-width: 100px;
+                padding: 16px 12px;
+            }
+
+            .panel {
+                padding: 16px;
+            }
+        }
+
+        /* ===== 科技风辅助文字 ===== */
+        .panel p {
+            color: var(--text-secondary);
+            font-size: 0.85em;
+            letter-spacing: 0.3px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>STM32 MQTT Dashboard</h1>
+
+        <!-- 连接配置 -->
+        <div class="panel">
+            <h2>连接配置</h2>
+            <div class="config-grid">
+                <div class="input-group">
+                    <label>Broker 地址</label>
+                    <input type="text" id="broker" value="broker.emqx.io">
+                </div>
+                <div class="input-group">
+                    <label>端口</label>
+                    <select id="protocol">
+                        <option value="wss">WSS (8084, 加密)</option>
+                        <option value="ws">WS (8083, 非加密)</option>
+                    </select>
+                </div>
+                <div class="input-group">
+                    <label>Client ID</label>
+                    <input type="text" id="clientId" value="web_client_">
+                </div>
+                <div class="input-group">
+                    <label>用户名 (可选)</label>
+                    <input type="text" id="username" placeholder="留空">
+                </div>
+                <div class="input-group">
+                    <label>密码 (可选)</label>
+                    <input type="password" id="password" placeholder="留空">
+                </div>
+            </div>
+            <div class="btn-group">
+                <button class="btn btn-primary" id="connectBtn" onclick="toggleConnect()">连接</button>
+            </div>
+            <div class="status-bar">
+                <div class="status-dot" id="statusDot"></div>
+                <span id="statusText">未连接</span>
+            </div>
+        </div>
+
+        <!-- 订阅管理 -->
+        <div class="panel">
+            <h2>订阅 Topic</h2>
+            <div class="config-grid">
+                <div class="input-group">
+                    <label>Topic</label>
+                    <input type="text" id="subscribeTopic" value="stm32/temp_humi">
+                </div>
+            </div>
+            <div class="btn-group">
+                <button class="btn btn-primary" onclick="subscribeTopic()">订阅</button>
+            </div>
+            <div class="subscription-list" id="subscriptionList"></div>
+        </div>
+
+        <!-- 实时数据展示 -->
+        <div class="data-cards">
+            <div class="data-card">
+                <div class="icon">&#x1F321;&#xFE0F;</div>
+                <div>
+                    <span class="value" id="tempValue">--</span>
+                    <span class="unit">°C</span>
+                </div>
+                <div class="label">温度</div>
+            </div>
+            <div class="data-card">
+                <div class="icon">&#x1F4A7;</div>
+                <div>
+                    <span class="value" id="humiValue">--</span>
+                    <span class="unit">%</span>
+                </div>
+                <div class="label">湿度</div>
+            </div>
+            <div class="data-card">
+                <div class="icon">&#x1F4A8;</div>
+                <div>
+                    <span class="value" id="fanValue">--</span>
+                    <span class="unit">%</span>
+                </div>
+                <div class="label">风扇速度</div>
+            </div>
+            <div class="data-card alarm-card" id="alarmCard">
+                <div class="icon">&#x1F6A8;</div>
+                <div>
+                    <span class="value" id="alarmValue">正常</span>
+                </div>
+                <div class="label" id="alarmLabel">报警状态</div>
+            </div>
+        </div>
+
+        <!-- 远程控制面板 -->
+        <div class="panel control-panel">
+            <h2>远程控制</h2>
+            <p style="margin-bottom: 15px;">
+                通过 MQTT 发送控制命令到 STM32
+            </p>
+
+            <div class="control-buttons">
+                <button class="control-btn btn-fan-on" id="btnFanOn" onclick="sendControl('fan', 'on')" disabled>
+                    <span class="icon">&#x1F300;</span>
+                    <span>开启风扇</span>
+                </button>
+                <button class="control-btn btn-fan-off" id="btnFanOff" onclick="sendControl('fan', 'off')" disabled>
+                    <span class="icon">&#x23F9;&#xFE0F;</span>
+                    <span>关闭风扇</span>
+                </button>
+                <button class="control-btn btn-mode-auto" id="btnModeAuto" onclick="sendControl('mode', 'auto')" disabled>
+                    <span class="icon">&#x1F916;</span>
+                    <span>自动模式</span>
+                </button>
+                <button class="control-btn btn-mode-manual" id="btnModeManual" onclick="sendControl('mode', 'manual')" disabled>
+                    <span class="icon">&#x270B;</span>
+                    <span>手动模式</span>
+                </button>
+            </div>
+
+            <div class="speed-slider">
+                <label>风速调节 (0-100%)</label>
+                <input type="range" id="fanSpeedSlider" min="0" max="100" value="50" disabled>
+                <div class="speed-value"><span id="fanSpeedDisplay">50</span>%</div>
+                <button class="btn btn-primary" id="btnSetSpeed" onclick="sendFanSpeed()" disabled style="width: 100%; margin-top: 15px;">
+                    设置风速
+                </button>
+            </div>
+        </div>
+
+        <!-- 消息日志 -->
+        <div class="panel">
+            <h2>消息日志</h2>
+            <div class="btn-group" style="margin-bottom: 15px;">
+                <button class="btn btn-danger" onclick="clearLog()">清空日志</button>
+            </div>
+            <div class="log-container" id="logContainer"></div>
+        </div>
+    </div>
+
+    <script>
+        let client = null;
+        let subscriptions = new Set();
+
+        // 生成随机 Client ID
+        function generateClientId() {
+            return 'web_client_' + Math.random().toString(16).substr(2, 8);
+        }
+
+        // 初始化随机 Client ID
+        document.getElementById('clientId').value = generateClientId();
+
+        // 添加日志
+        function addLog(message, type = 'info', topic = '') {
+            const logContainer = document.getElementById('logContainer');
+            const entry = document.createElement('div');
+            entry.className = 'log-entry';
+
+            const time = new Date().toLocaleTimeString();
+
+            let content = `<span class="log-time">[${time}]</span>`;
+
+            if (topic) {
+                content += `<span class="log-topic">[${topic}]</span>`;
+            }
+
+            content += `<span class="log-${type}">${message}</span>`;
+
+            entry.innerHTML = content;
+            logContainer.insertBefore(entry, logContainer.firstChild);
+
+            // 限制日志条数
+            while (logContainer.children.length > 100) {
+                logContainer.removeChild(logContainer.lastChild);
+            }
+        }
+
+        // 清空日志
+        function clearLog() {
+            document.getElementById('logContainer').innerHTML = '';
+        }
+
+        // 更新连接状态
+        function updateStatus(connected) {
+            const dot = document.getElementById('statusDot');
+            const text = document.getElementById('statusText');
+            const btn = document.getElementById('connectBtn');
+
+            if (connected) {
+                dot.classList.add('connected');
+                text.textContent = '已连接';
+                btn.textContent = '断开';
+                btn.classList.remove('btn-primary');
+                btn.classList.add('btn-danger');
+            } else {
+                dot.classList.remove('connected');
+                text.textContent = '未连接';
+                btn.textContent = '连接';
+                btn.classList.remove('btn-danger');
+                btn.classList.add('btn-primary');
+            }
+
+            // 启用/禁用控制按钮
+            const controlBtns = ['btnFanOn', 'btnFanOff', 'btnModeAuto', 'btnModeManual', 'btnSetSpeed'];
+            controlBtns.forEach(id => {
+                document.getElementById(id).disabled = !connected;
+            });
+            document.getElementById('fanSpeedSlider').disabled = !connected;
+        }
+
+        // 连接/断开
+        function toggleConnect() {
+            if (client && client.connected) {
+                disconnect();
+            } else {
+                connect();
+            }
+        }
+
+        // 连接 MQTT
+        function connect() {
+            const broker = document.getElementById('broker').value;
+            const protocol = document.getElementById('protocol').value;
+            const clientId = document.getElementById('clientId').value || generateClientId();
+            const username = document.getElementById('username').value;
+            const password = document.getElementById('password').value;
+
+            const port = protocol === 'wss' ? 8084 : 8083;
+            const url = `${protocol}://${broker}:${port}/mqtt`;
+
+            addLog(`正在连接 ${url}...`, 'info');
+
+            const options = {
+                clientId: clientId,
+                clean: true,
+                connectTimeout: 5000,
+                reconnectPeriod: 0  // 禁用自动重连，手动控制
+            };
+
+            if (username) options.username = username;
+            if (password) options.password = password;
+
+            try {
+                client = mqtt.connect(url, options);
+
+                client.on('connect', () => {
+                    addLog('连接成功!', 'info');
+                    updateStatus(true);
+
+                    // 自动重新订阅之前的 topic
+                    subscriptions.forEach(topic => {
+                        client.subscribe(topic, (err) => {
+                            if (!err) {
+                                addLog(`重新订阅: ${topic}`, 'info');
+                            }
+                        });
+                    });
+                });
+
+                client.on('message', (topic, message) => {
+                    const payload = message.toString();
+                    addLog(payload, 'payload', topic);
+
+                    // 解析 JSON 数据并更新显示
+                    parseAndUpdateData(payload, topic);
+                });
+
+                client.on('error', (err) => {
+                    addLog(`连接错误: ${err.message}`, 'error');
+                    updateStatus(false);
+                });
+
+                client.on('close', () => {
+                    addLog('连接已关闭', 'error');
+                    updateStatus(false);
+                });
+
+                client.on('offline', () => {
+                    addLog('连接离线', 'error');
+                    updateStatus(false);
+                });
+
+            } catch (err) {
+                addLog(`连接失败: ${err.message}`, 'error');
+            }
+        }
+
+        // 断开连接
+        function disconnect() {
+            if (client) {
+                client.end();
+                client = null;
+                updateStatus(false);
+                addLog('已断开连接', 'info');
+            }
+        }
+
+        // 订阅 Topic
+        function subscribeTopic() {
+            if (!client || !client.connected) {
+                addLog('请先连接到 Broker', 'error');
+                return;
+            }
+
+            const topic = document.getElementById('subscribeTopic').value.trim();
+            if (!topic) {
+                addLog('请输入 Topic', 'error');
+                return;
+            }
+
+            client.subscribe(topic, (err) => {
+                if (err) {
+                    addLog(`订阅失败: ${err.message}`, 'error');
+                } else {
+                    addLog(`订阅成功: ${topic}`, 'info');
+                    addSubscriptionTag(topic);
+                    subscriptions.add(topic);
+
+                    // 如果订阅的是 stm32/temp_humi，自动订阅单独的 topic
+                    if (topic === 'stm32/temp_humi') {
+                        ['stm32/temp', 'stm32/humi', 'stm32/fan_speed', 'stm32/alarm'].forEach(extraTopic => {
+                            client.subscribe(extraTopic, (err2) => {
+                                if (!err2) {
+                                    addLog(`自动订阅: ${extraTopic}`, 'info');
+                                    addSubscriptionTag(extraTopic);
+                                    subscriptions.add(extraTopic);
+                                }
+                            });
+                        });
+                    }
+                }
+            });
+        }
+
+        // 添加订阅标签
+        function addSubscriptionTag(topic) {
+            const list = document.getElementById('subscriptionList');
+
+            // 检查是否已存在
+            if (list.querySelector(`[data-topic="${topic}"]`)) {
+                return;
+            }
+
+            const tag = document.createElement('div');
+            tag.className = 'subscription-tag';
+            tag.setAttribute('data-topic', topic);
+            tag.innerHTML = `
+                <span>${topic}</span>
+                <span class="remove" onclick="unsubscribeTopic('${topic}')">&#x2715;</span>
+            `;
+            list.appendChild(tag);
+        }
+
+        // 取消订阅
+        function unsubscribeTopic(topic) {
+            if (client && client.connected) {
+                client.unsubscribe(topic, (err) => {
+                    if (!err) {
+                        addLog(`取消订阅: ${topic}`, 'info');
+                    }
+                });
+            }
+
+            // 移除标签
+            const tag = document.querySelector(`[data-topic="${topic}"]`);
+            if (tag) tag.remove();
+
+            subscriptions.delete(topic);
+        }
+
+        let alarmResetTimer = null;
+
+        // 更新报警显示
+        function updateAlarmDisplay(payload) {
+            const alarmCard = document.getElementById('alarmCard');
+            const alarmValue = document.getElementById('alarmValue');
+            const alarmLabel = document.getElementById('alarmLabel');
+
+            const msg = payload.trim().toLowerCase();
+
+            if (msg === 'none' || msg === 'ok' || msg === 'normal' || msg === 'clear' || msg === '') {
+                alarmCard.classList.remove('active');
+                alarmValue.textContent = '正常';
+                alarmValue.style.color = 'var(--accent-green)';
+                alarmLabel.textContent = '报警状态';
+                if (alarmResetTimer) {
+                    clearTimeout(alarmResetTimer);
+                    alarmResetTimer = null;
+                }
+                return;
+            }
+
+            alarmCard.classList.add('active');
+            alarmValue.textContent = payload;
+            alarmValue.style.color = 'var(--accent-red)';
+            alarmLabel.textContent = '⚠️ 发生报警';
+
+            if (alarmResetTimer) {
+                clearTimeout(alarmResetTimer);
+            }
+            alarmResetTimer = setTimeout(() => {
+                alarmCard.classList.remove('active');
+                alarmValue.textContent = '正常';
+                alarmValue.style.color = 'var(--accent-green)';
+                alarmLabel.textContent = '报警状态';
+                alarmResetTimer = null;
+            }, 10000);
+        }
+
+        // 解析数据并更新显示
+        function parseAndUpdateData(payload, topic) {
+            // 先处理单独的 topic (stm32/temp, stm32/humi)
+            if (topic === 'stm32/temp') {
+                const temp = parseInt(payload);
+                if (!isNaN(temp)) {
+                    document.getElementById('tempValue').textContent = temp;
+                }
+                return;
+            }
+            if (topic === 'stm32/humi') {
+                const humi = parseInt(payload);
+                if (!isNaN(humi)) {
+                    document.getElementById('humiValue').textContent = humi;
+                }
+                return;
+            }
+            if (topic === 'stm32/fan_speed') {
+                const fanSpeed = parseInt(payload);
+                if (!isNaN(fanSpeed)) {
+                    document.getElementById('fanValue').textContent = fanSpeed;
+                }
+                return;
+            }
+            if (topic === 'stm32/alarm') {
+                updateAlarmDisplay(payload);
+                return;
+            }
+
+            // 处理合并 topic (stm32/temp_humi)
+            try {
+                // 尝试解析标准 JSON
+                const data = JSON.parse(payload);
+
+                if (data.temperature !== undefined) {
+                    document.getElementById('tempValue').textContent = data.temperature;
+                }
+                if (data.humidity !== undefined) {
+                    document.getElementById('humiValue').textContent = data.humidity;
+                }
+                if (data.fan_speed !== undefined) {
+                    document.getElementById('fanValue').textContent = data.fan_speed;
+                }
+                if (data.temp !== undefined) {
+                    document.getElementById('tempValue').textContent = data.temp;
+                }
+                if (data.humi !== undefined) {
+                    document.getElementById('humiValue').textContent = data.humi;
+                }
+
+            } catch (e) {
+                // 不是标准 JSON，尝试解析其他格式
+
+                // 格式1: "Temp:25C Humi:60%" 或 "temp:25 humi:60"
+                let tempMatch = payload.match(/temp[:\s]+(\d+)/i);
+                let humiMatch = payload.match(/humi[:\s]+(\d+)/i);
+
+                // 格式2: "temp_25_humi_60"
+                if (!tempMatch) {
+                    tempMatch = payload.match(/temp[_\-](\d+)/i);
+                }
+                if (!humiMatch) {
+                    humiMatch = payload.match(/humi[_\-](\d+)/i);
+                }
+
+                // 格式3: "25,60" 或 "25 60" (纯数字)
+                if (!tempMatch && !humiMatch) {
+                    const numbers = payload.match(/(\d+)/g);
+                    if (numbers && numbers.length >= 2) {
+                        document.getElementById('tempValue').textContent = numbers[0];
+                        document.getElementById('humiValue').textContent = numbers[1];
+                        return;
+                    }
+                }
+
+                if (tempMatch) {
+                    document.getElementById('tempValue').textContent = tempMatch[1];
+                }
+                if (humiMatch) {
+                    document.getElementById('humiValue').textContent = humiMatch[1];
+                }
+            }
+        }
+
+        // ========== 远程控制功能 ==========
+
+        // 发送控制命令
+        function sendControl(key, value) {
+            if (!client || !client.connected) {
+                addLog('未连接，无法发送命令', 'error');
+                return;
+            }
+
+            const topic = 'stm32/control';
+            const payload = JSON.stringify({ [key]: value });
+
+            client.publish(topic, payload, { qos: 0 }, (err) => {
+                if (err) {
+                    addLog(`发送失败: ${err.message}`, 'error');
+                } else {
+                    addLog(`已发送: ${payload}`, 'info', topic);
+                }
+            });
+        }
+
+        // 发送风速设置
+        function sendFanSpeed() {
+            if (!client || !client.connected) {
+                addLog('未连接，无法发送命令', 'error');
+                return;
+            }
+
+            const speed = document.getElementById('fanSpeedSlider').value;
+            const topic = 'stm32/control';
+            const payload = JSON.stringify({ fan_speed: parseInt(speed) });
+
+            client.publish(topic, payload, { qos: 0 }, (err) => {
+                if (err) {
+                    addLog(`发送失败: ${err.message}`, 'error');
+                } else {
+                    addLog(`已发送风速: ${speed}%`, 'info', topic);
+                }
+            });
+        }
+
+        // 更新风速显示
+        document.getElementById('fanSpeedSlider').addEventListener('input', function() {
+            document.getElementById('fanSpeedDisplay').textContent = this.value;
+        });
+
+        // 页面关闭时断开连接
+        window.addEventListener('beforeunload', () => {
+            if (client) {
+                client.end();
+            }
+        });
+    </script>
+</body>
+</html>
